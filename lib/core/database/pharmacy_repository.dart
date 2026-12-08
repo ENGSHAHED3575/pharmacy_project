@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'database_helper.dart';
 import '../services/firebase_sync_service.dart';
 
@@ -19,8 +20,8 @@ class PharmacyRepository {
   static final PharmacyRepository instance = PharmacyRepository._init();
   PharmacyRepository._init();
 
-  // 1. التحقق من بيانات تسجيل الدخول من جدول app_user
-  Future loginUser(String input, String password, String expectedRole) async {
+  // 1. التحقق من بيانات تسجيل الدخول وربط/فتح الوردية باسم المستخدم
+  Future loginUser(String input, String password, String expectedRole, {double initialFloat = 1000.0}) async {
     final db = await DatabaseHelper.instance.database;
     final cleanInput = input.trim().toLowerCase();
 
@@ -35,6 +36,7 @@ class PharmacyRepository {
     if (res.isNotEmpty) {
       final row = res.first;
       final int uid = row['user_id'] as int;
+
       await db.insert('audit_log', {
         'user_id': uid,
         'action_type': 'LOGIN',
@@ -42,6 +44,24 @@ class PharmacyRepository {
         'target_id': uid.toString(),
         'details_json': '{"role":"$expectedRole"}',
       });
+
+      // ربط الوردية المفتوحة الحالية باسم المستخدم، أو فتح وردية جديدة باسمه إذا كانت مغلقة
+      final openShifts = await db.query('shift', where: "status = 'OPEN'");
+      if (openShifts.isNotEmpty) {
+        await db.update(
+          'shift',
+          {'user_id': uid},
+          where: 'shift_id = ?',
+          whereArgs: [openShifts.first['shift_id']],
+        );
+      } else {
+        await db.insert('shift', {
+          'user_id': uid,
+          'initial_float': (initialFloat * 100).round(),
+        });
+      }
+
+      await syncAllToFirebase();
 
       return AuthUser(
         userId: uid,
@@ -51,6 +71,125 @@ class PharmacyRepository {
       );
     }
     return null;
+  }
+
+  // جلب بيانات الوردية المفتوحة الحالية مع اسم الصيدلي ومبيعاتها النقدية
+  Future getActiveShiftDetails() async {
+    final db = await DatabaseHelper.instance.database;
+    final rows = await db.rawQuery('''
+      SELECT s.*, u.full_name AS cashier_name, u.role AS cashier_role,
+        COALESCE((
+          SELECT SUM(si.total)
+          FROM sale_invoice si
+          WHERE si.shift_id = s.shift_id AND si.status = 'COMPLETED' AND si.payment_method = 'CASH'
+        ), 0) AS live_cash_sales,
+        COALESCE((
+          SELECT COUNT(*)
+          FROM sale_invoice si
+          WHERE si.shift_id = s.shift_id AND si.status = 'COMPLETED'
+        ), 0) AS invoices_count
+      FROM shift s
+      JOIN app_user u ON s.user_id = u.user_id
+      WHERE s.status = 'OPEN'
+      LIMIT 1
+    ''');
+    if (rows.isEmpty) return null;
+    return Map<String, dynamic>.from(rows.first);
+  }
+
+  // جلب سجل الورديات السابقة
+  Future getAllShiftsHistory() async {
+    final db = await DatabaseHelper.instance.database;
+    final rows = await db.rawQuery('''
+      SELECT s.*, u.full_name AS cashier_name
+      FROM shift s
+      JOIN app_user u ON s.user_id = u.user_id
+      ORDER BY s.shift_id DESC
+    ''');
+    return rows.map((e) => Map<String, dynamic>.from(e)).toList();
+  }
+
+  // إغلاق الوردية الحالية وإرسال تقرير العجز/الزيادة للمدير على Firebase
+  Future closeActiveShift({
+    required double actualCashEgp,
+  }) async {
+    final db = await DatabaseHelper.instance.database;
+    final active = await getActiveShiftDetails();
+    if (active == null) {
+      throw Exception('لا توجد وردية مفتوحة لإغلاقها.');
+    }
+
+    final int shiftId = active['shift_id'] as int;
+    final int userId = active['user_id'] as int;
+    final String cashierName = active['cashier_name'].toString();
+    final int initialFloatMinor = (active['initial_float'] as num).toInt();
+    final int cashSalesMinor = (active['live_cash_sales'] as num).toInt();
+    final int expectedCashMinor = initialFloatMinor + cashSalesMinor;
+    final int actualCashMinor = (actualCashEgp * 100).round();
+    final int discrepancyMinor = actualCashMinor - expectedCashMinor;
+
+    await db.transaction((txn) async {
+      await txn.update(
+        'shift',
+        {
+          'status': 'CLOSED',
+          'closed_at': DateTime.now().toIso8601String(),
+          'cash_sales': cashSalesMinor,
+          'expected_cash': expectedCashMinor,
+          'actual_cash': actualCashMinor,
+          'discrepancy': discrepancyMinor,
+        },
+        where: 'shift_id = ?',
+        whereArgs: [shiftId],
+      );
+
+      await txn.insert('audit_log', {
+        'user_id': userId,
+        'action_type': 'CLOSE_SHIFT',
+        'target_table': 'shift',
+        'target_id': shiftId.toString(),
+        'details_json': '{"expectedMinor":$expectedCashMinor,"actualMinor":$actualCashMinor,"discrepancyMinor":$discrepancyMinor}',
+      });
+    });
+
+    final double initialFloat = initialFloatMinor / 100.0;
+    final double cashSales = cashSalesMinor / 100.0;
+    final double expectedCash = expectedCashMinor / 100.0;
+    final double actualCash = actualCashMinor / 100.0;
+    final double discrepancy = discrepancyMinor / 100.0;
+
+    try {
+      await FirebaseSyncService.instance.pushShiftClosureReport(
+        shiftId: shiftId,
+        cashierName: cashierName,
+        initialFloat: initialFloat,
+        cashSales: cashSales,
+        expectedCash: expectedCash,
+        actualCash: actualCash,
+        discrepancy: discrepancy,
+      );
+      await syncAllToFirebase();
+    } catch (_) {}
+
+    return {
+      'shift_id': shiftId,
+      'cashier_name': cashierName,
+      'expected_cash': expectedCash,
+      'actual_cash': actualCash,
+      'discrepancy': discrepancy,
+    };
+  }
+
+  // التحقق من صلاحية المشتريات للمستخدم
+  Future canUserManagePurchases(int userId, String role) async {
+    if (role == 'OWNER') return true;
+    final db = await DatabaseHelper.instance.database;
+    final res = await db.query(
+      'user_permission',
+      where: "user_id = ? AND permission = 'MANAGE_PURCHASES'",
+      whereArgs: [userId],
+    );
+    return res.isNotEmpty;
   }
 
   // 2. جلب دليل الأدوية المتاح للبيع من View (v_stock_by_medicine)
@@ -422,8 +561,6 @@ class PharmacyRepository {
         openShiftsCount: openShifts,
         creditReceivables: creditReceivables,
       );
-    } catch (_) {
-      // في حال انقطاع الإنترنت يستمر العمل محلياً دون تعطيل الكاشير
-    }
+    } catch (_) {}
   }
 }

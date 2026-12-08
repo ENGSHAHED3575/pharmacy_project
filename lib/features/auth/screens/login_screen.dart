@@ -3,8 +3,10 @@ import '../../../core/theme/app_theme.dart';
 import '../../pos_shifts/screens/app_shell.dart';
 import '../../admin_mobile/screens/mobile_owner_app.dart';
 import '../../../core/database/pharmacy_repository.dart';
+
 class LoginScreen extends StatefulWidget {
-  const LoginScreen({super.key});
+  final bool isShiftHandover;
+  const LoginScreen({super.key, this.isShiftHandover = false});
 
   @override
   State<LoginScreen> createState() => _LoginScreenState();
@@ -43,7 +45,11 @@ class _LoginScreenState extends State<LoginScreen> {
       Navigator.pushReplacement(
         context,
         MaterialPageRoute(
-          builder: (_) => AppShell(userRole: user.role, fullName: user.fullName),
+          builder: (_) => AppShell(
+            userId: user.userId,
+            userRole: user.role,
+            fullName: user.fullName,
+          ),
         ),
       );
     } else {

@@ -660,38 +660,95 @@ class _MobileOwnerAppState extends State<MobileOwnerApp> {
   // 3. شاشة الورديات (فروق النقدية + أعلى الموردين تعاملاً)
   // =========================================================================
   Widget _buildShiftsBody() {
-    return Container(
-      padding: const EdgeInsets.all(18),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: Colors.grey.shade200),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const Text(
-            'فروق النقدية بالورديات المغلقة (0)',
-            style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: Color(0xFF0F172A)),
+    return StreamBuilder(
+      stream: FirebaseSyncService.instance.watchClosedShifts(),
+      builder: (context, snapshot) {
+        List closedShifts = [];
+        if (snapshot.hasData && snapshot.data != null) {
+          final QuerySnapshot qSnap = snapshot.data as QuerySnapshot;
+          closedShifts = qSnap.docs;
+        }
+
+        return Container(
+          padding: const EdgeInsets.all(18),
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(18),
+            border: Border.all(color: Colors.grey.shade200),
           ),
-          const SizedBox(height: 10),
-          const Text(
-            'لا توجد ورديات مغلقة بعد.',
-            style: TextStyle(fontSize: 13, color: Colors.black54),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'فروق النقدية بالورديات المغلقة (${closedShifts.length})',
+                style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: Color(0xFF0F172A)),
+              ),
+              const SizedBox(height: 12),
+              if (closedShifts.isEmpty)
+                const Text(
+                  'لا توجد ورديات مغلقة بعد.',
+                  style: TextStyle(fontSize: 13, color: Colors.black54),
+                )
+              else
+                ...closedShifts.map((doc) {
+                  final Map s = (doc as DocumentSnapshot).data() as Map;
+                  final double diff = ((s['discrepancy'] ?? 0) as num).toDouble();
+                  final Color badgeColor = diff == 0
+                      ? AppTheme.primaryColor
+                      : diff < 0
+                      ? const Color(0xFFDC2626)
+                      : const Color(0xFFB45309);
+
+                  return Padding(
+                    padding: const EdgeInsets.only(bottom: 14),
+                    child: Container(
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFF8FAFC),
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: Colors.grey.shade200),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              Text(
+                                'وردية #${s['shift_id']} • ${s['cashier_name']}',
+                                style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
+                              ),
+                              Text(
+                                (s['status_text'] ?? '').toString(),
+                                style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: badgeColor),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 6),
+                          Text(
+                            'المتوقع: ${(s['expected_cash'] as num).toStringAsFixed(2)} ج.م  |  الفعلي: ${(s['actual_cash'] as num).toStringAsFixed(2)} ج.م',
+                            style: const TextStyle(fontSize: 12, color: Colors.black54),
+                          ),
+                        ],
+                      ),
+                    ),
+                  );
+                }),
+              const Divider(height: 32),
+              const Text(
+                'أعلى الموردين تعاملاً',
+                style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: Color(0xFF0F172A)),
+              ),
+              const SizedBox(height: 14),
+              _buildSupplierRow('PharmaOverseas Dist'),
+              const Divider(height: 20),
+              _buildSupplierRow('United Pharma Co'),
+              const Divider(height: 20),
+              _buildSupplierRow('Ibnsina Pharma'),
+            ],
           ),
-          const Divider(height: 32),
-          const Text(
-            'أعلى الموردين تعاملاً',
-            style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: Color(0xFF0F172A)),
-          ),
-          const SizedBox(height: 14),
-          _buildSupplierRow('PharmaOverseas Dist'),
-          const Divider(height: 20),
-          _buildSupplierRow('United Pharma Co'),
-          const Divider(height: 20),
-          _buildSupplierRow('Ibnsina Pharma'),
-        ],
-      ),
+        );
+      },
     );
   }
 

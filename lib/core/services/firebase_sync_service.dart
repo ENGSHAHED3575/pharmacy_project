@@ -37,7 +37,18 @@ class FirebaseSyncService {
         .snapshots();
   }
 
-  // 4. دفع (رفع) ملخص البيانات من الديسكتوب إلى السحابة ليراها تطبيق الموبايل فوراً
+  // 4. الاستماع اللحظي لتقارير الورديات المغلقة للمالك
+  Stream watchClosedShifts() {
+    return _firestore
+        .collection('pharmacies')
+        .doc(pharmacyId)
+        .collection('closed_shifts')
+        .orderBy('closed_at', descending: true)
+        .limit(20)
+        .snapshots();
+  }
+
+  // 5. دفع (رفع) ملخص البيانات من الديسكتوب إلى السحابة ليراها تطبيق الموبايل فوراً
   Future pushDashboardSnapshot({
     required double todaySales,
     required double monthSales,
@@ -56,5 +67,50 @@ class FirebaseSyncService {
       'credit_receivables': creditReceivables,
       'last_heartbeat': FieldValue.serverTimestamp(),
     }, SetOptions(merge: true));
+  }
+
+  // 6. إرسال تقرير إغلاق الوردية وإشعار فوري للمدير عند قفل الشفت
+  Future pushShiftClosureReport({
+    required int shiftId,
+    required String cashierName,
+    required double initialFloat,
+    required double cashSales,
+    required double expectedCash,
+    required double actualCash,
+    required double discrepancy,
+  }) async {
+    final String statusText = discrepancy == 0
+        ? 'مطابق تماماً (0.00 ج.م)'
+        : discrepancy < 0
+        ? 'عجز نقدي (${discrepancy.abs().toStringAsFixed(2)} ج.م)'
+        : 'زيادة نقدية (+${discrepancy.toStringAsFixed(2)} ج.م)';
+
+    await _firestore
+        .collection('pharmacies')
+        .doc(pharmacyId)
+        .collection('closed_shifts')
+        .add({
+      'shift_id': shiftId,
+      'cashier_name': cashierName,
+      'initial_float': initialFloat,
+      'cash_sales': cashSales,
+      'expected_cash': expectedCash,
+      'actual_cash': actualCash,
+      'discrepancy': discrepancy,
+      'status_text': statusText,
+      'closed_at': FieldValue.serverTimestamp(),
+    });
+
+    await _firestore
+        .collection('pharmacies')
+        .doc(pharmacyId)
+        .collection('notifications')
+        .add({
+      'type': 'SHIFT_CLOSED',
+      'title': 'تقرير إغلاق وردية #$shiftId —$cashierName',
+      'body':
+      'المتوقع بالدرج: ${expectedCash.toStringAsFixed(2)} ج.م | الفعلي: ${actualCash.toStringAsFixed(2)} ج.م \vert{} النتيجة: $statusText',
+      'created_at': FieldValue.serverTimestamp(),
+    });
   }
 }

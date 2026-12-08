@@ -30,7 +30,9 @@ class CartItem {
 }
 
 class PosTab extends StatefulWidget {
-  const PosTab({super.key});
+  final bool isOwner;
+
+  const PosTab({super.key, this.isOwner = false});
 
   @override
   State<PosTab> createState() => _PosTabState();
@@ -53,7 +55,12 @@ class _PosTabState extends State<PosTab> {
     _loadMedicinesFromDb();
   }
 
-  // جلب الأدوية والكميات الصالحة للبيع من قاعدة البيانات
+  @override
+  void dispose() {
+    _discountCtrl.dispose();
+    super.dispose();
+  }
+
   Future _loadMedicinesFromDb() async {
     setState(() => _isLoadingMeds = true);
     final rows = await PharmacyRepository.instance.getSellableMedicines();
@@ -65,7 +72,7 @@ class _PosTabState extends State<PosTab> {
         barcode: (r['barcode'] ?? '').toString(),
         stock: (r['sellable_qty'] as num).toInt(),
         min: (r['min_stock'] as num).toInt(),
-        price: ((r['selling_price'] as num).toInt()) / 100.0, // تحويل من قروش إلى جنيه
+        price: ((r['selling_price'] as num).toInt()) / 100.0,
         near: (r['near_expiry_qty'] as num).toInt(),
       ));
     }
@@ -101,7 +108,7 @@ class _PosTabState extends State<PosTab> {
     });
   }
 
-  double get _totalPrice {
+  double get _subTotalPrice {
     double sum = 0;
     for (final item in _cart) {
       final CartItem c = item;
@@ -110,17 +117,133 @@ class _PosTabState extends State<PosTab> {
     return sum;
   }
 
+  double get _manualDiscountPercent {
+    final val = double.tryParse(_discountCtrl.text.trim()) ?? 0.0;
+    if (val <= 0 || _subTotalPrice <= 0) return 0.0;
+    if (_discountType == 'نسبة (%)') {
+      return val;
+    } else {
+      return (val / _subTotalPrice) * 100.0;
+    }
+  }
+
+  double get _manualDiscountAmount {
+    final val = double.tryParse(_discountCtrl.text.trim()) ?? 0.0;
+    if (val <= 0 || _subTotalPrice <= 0) return 0.0;
+    if (_discountType == 'نسبة (%)') {
+      return _subTotalPrice * (val / 100.0);
+    } else {
+      return val > _subTotalPrice ? _subTotalPrice : val;
+    }
+  }
+
+  double get _finalTotalPrice {
+    final net = _subTotalPrice - _manualDiscountAmount;
+    return net < 0 ? 0.0 : net;
+  }
+
+  bool get _exceedsPharmacistLimit => _manualDiscountPercent > 5.0001;
+
+  Future<bool> _requestManagerApprovalDialog() async {
+    final pinCtrl = TextEditingController();
+    String? errorMsg;
+
+    final approved = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) {
+        return StatefulBuilder(
+          builder: (ctx, setDialogState) {
+            return AlertDialog(
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+              title: const Row(
+                children: [
+                  Icon(Icons.admin_panel_settings, color: Colors.deepOrange),
+                  SizedBox(width: 8),
+                  Text('موافقة المدير مطلوبة', style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold)),
+                ],
+              ),
+              content: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'الخصم اليدوي المدخل (${_manualDiscountPercent.toStringAsFixed(1)}%) يتجاوز الحد المسموح للصيدلي (5%).',
+                    style: const TextStyle(fontSize: 13),
+                  ),
+                  const SizedBox(height: 12),
+                  const Text('أدخل رمز موافقة المدير (PIN) للمتابعة:', style: TextStyle(fontSize: 12, color: Colors.grey)),
+                  const SizedBox(height: 6),
+                  TextField(
+                    controller: pinCtrl,
+                    obscureText: true,
+                    autofocus: true,
+                    textDirection: TextDirection.ltr,
+                    decoration: InputDecoration(
+                      hintText: '****',
+                      isDense: true,
+                      errorText: errorMsg,
+                      prefixIcon: const Icon(Icons.lock_outline, size: 18),
+                    ),
+                  ),
+                ],
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.of(ctx).pop(false),
+                  child: const Text('إلغاء وتعديل الخصم'),
+                ),
+                ElevatedButton(
+                  onPressed: () {
+                    const validPins = ['1234', 'admin123'];
+                    if (validPins.contains(pinCtrl.text.trim())) {
+                      Navigator.of(ctx).pop(true);
+                    } else {
+                      setDialogState(() {
+                        errorMsg = 'رمز المدير غير صحيح!';
+                      });
+                    }
+                  },
+                  child: const Text('اعتماد الخصم'),
+                ),
+              ],
+            );
+          },
+        );
+      },
+    );
+
+    pinCtrl.dispose();
+    return approved == true;
+  }
+
   Future _confirmSale() async {
     if (_cart.isEmpty) return;
 
-    // تجهيز الأصناف بالقروش للداتابيز
+    if (_manualDiscountPercent < 0 || _manualDiscountPercent > 100) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('قيمة الخصم غير صحيحة!'), backgroundColor: Colors.red),
+      );
+      return;
+    }
+
+    if (!widget.isOwner && _exceedsPharmacistLimit) {
+      final isApproved = await _requestManagerApprovalDialog();
+      if (!isApproved) return;
+    }
+
+    final double discountRatio = _subTotalPrice > 0
+        ? (_finalTotalPrice / _subTotalPrice)
+        : 1.0;
+
     final List saleItems = [];
     for (final item in _cart) {
       final CartItem c = item;
+      final discountedUnitPrice = (c.medicine.price * discountRatio * 100).round();
       saleItems.add({
         'medicine_id': c.medicine.id,
         'qty': c.qty,
-        'unit_price': (c.medicine.price * 100).round(),
+        'unit_price': discountedUnitPrice,
       });
     }
 
@@ -146,8 +269,11 @@ class _PosTabState extends State<PosTab> {
         customerId: custId,
       );
 
-      setState(() => _cart.clear());
-      await _loadMedicinesFromDb(); // تحديث الكميات فوراً من الداتابيز
+      setState(() {
+        _cart.clear();
+        _discountCtrl.text = '0';
+      });
+      await _loadMedicinesFromDb();
 
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -177,7 +303,6 @@ class _PosTabState extends State<PosTab> {
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        // القسم الأيمن: دليل الأدوية
         Expanded(
           flex: 65,
           child: Container(
@@ -288,7 +413,6 @@ class _PosTabState extends State<PosTab> {
         ),
         const SizedBox(width: 20),
 
-        // القسم الأيسر: سلة المبيعات الحالية
         Expanded(
           flex: 35,
           child: Container(
@@ -393,13 +517,30 @@ class _PosTabState extends State<PosTab> {
                           TextField(
                             controller: _discountCtrl,
                             keyboardType: TextInputType.number,
-                            decoration: const InputDecoration(isDense: true),
+                            onChanged: (_) => setState(() {}),
+                            decoration: InputDecoration(
+                              isDense: true,
+                              suffixIcon: _exceedsPharmacistLimit
+                                  ? const Tooltip(
+                                message: 'يتطلب موافقة المدير (> 5%)',
+                                child: Icon(Icons.lock_outline, size: 16, color: Colors.deepOrange),
+                              )
+                                  : null,
+                            ),
                           ),
                         ],
                       ),
                     ),
                   ],
                 ),
+                if (_exceedsPharmacistLimit && _cart.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 6),
+                    child: Text(
+                      'تنبيه: الخصم (${_manualDiscountPercent.toStringAsFixed(1)}%) يتجاوز 5% وسيتطلب رمز موافقة المدير.',
+                      style: const TextStyle(fontSize: 11, color: Colors.deepOrange, fontWeight: FontWeight.bold),
+                    ),
+                  ),
                 const SizedBox(height: 10),
                 const Text('طريقة الدفع', style: TextStyle(fontSize: 12, color: Colors.grey)),
                 const SizedBox(height: 4),
@@ -427,7 +568,7 @@ class _PosTabState extends State<PosTab> {
                   icon: const Icon(Icons.check_circle_outline, size: 18),
                   label: Text(_cart.isEmpty
                       ? 'مراجعة البيع قبل الاعتماد'
-                      : 'اعتماد الفاتورة (${_totalPrice.toStringAsFixed(2)} ج.م)'),
+                      : 'اعتماد الفاتورة (${_finalTotalPrice.toStringAsFixed(2)} ج.م)'),
                 ),
               ],
             ),
