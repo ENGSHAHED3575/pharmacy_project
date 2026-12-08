@@ -1,0 +1,30 @@
+{
+  "project_info": {
+    "project_number": "641919923427",
+    "firebase_url": "https://pharmacyproject-925e6-default-rtdb.firebaseio.com",
+    "project_id": "pharmacyproject-925e6",
+    "storage_bucket": "pharmacyproject-925e6.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:641919923427:android:80475cfc4aa7b1c24281d6",
+        "android_client_info": {
+          "package_name": "com.example.pharmacy_project"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDOjEMadEKHiCKwNcvaucC0l_J6zhBDAj4"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
