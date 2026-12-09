@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../pos_shifts/screens/app_shell.dart';
-import '../../admin_mobile/screens/mobile_owner_app.dart';
 import '../../../core/database/pharmacy_repository.dart';
+import '../../admin_mobile/screens/mobile_owner_app.dart';
 
 class LoginScreen extends StatefulWidget {
   final bool isShiftHandover;
@@ -32,7 +32,7 @@ class _LoginScreenState extends State<LoginScreen> {
     final password = _passwordController.text.trim();
 
     if (username.isEmpty || password.isEmpty) {
-      _showMessage('يرجى إدخال اسم المستخدم وكلمة المرور', isError: true);
+      _showMessage('يرجى إدخال الاسم وكلمة المرور', isError: true);
       return;
     }
 
@@ -54,7 +54,9 @@ class _LoginScreenState extends State<LoginScreen> {
       );
     } else {
       _showMessage(
-        _selectedRole == 'OWNER' ? 'بيانات حساب المدير غير صحيحة' : 'بيانات حساب الصيدلي غير صحيحة',
+        _selectedRole == 'OWNER'
+            ? 'كلمة مرور المدير غير صحيحة (120120)'
+            : 'كلمة مرور الصيدلي غير صحيحة (123123)',
         isError: true,
       );
     }
@@ -86,9 +88,8 @@ class _LoginScreenState extends State<LoginScreen> {
               const SizedBox(height: 16),
               TextField(
                 controller: resetUserController,
-                textDirection: TextDirection.ltr,
                 decoration: const InputDecoration(
-                  labelText: 'اسم المستخدم (Username)',
+                  labelText: 'اسم المستخدم',
                   prefixIcon: Icon(Icons.person_outline),
                 ),
               ),
@@ -164,11 +165,7 @@ class _LoginScreenState extends State<LoginScreen> {
                           children: [
                             if (!isWideScreen) ...[
                               const Center(
-                                child: CircleAvatar(
-                                  radius: 28,
-                                  backgroundColor: Color(0xFFE6F4F0),
-                                  child: Icon(Icons.local_pharmacy, size: 32, color: AppTheme.primaryColor),
-                                ),
+                                child: PharmacyLogoBadge(size: 96),
                               ),
                               const SizedBox(height: 16),
                             ],
@@ -178,7 +175,7 @@ class _LoginScreenState extends State<LoginScreen> {
                             ),
                             const SizedBox(height: 6),
                             const Text(
-                              'اختر نوع الحساب ثم أدخل بيانات الدخول للمتابعة',
+                              'اختر نوع الحساب ثم أدخل اسمك وكلمة المرور للمتابعة',
                               style: TextStyle(fontSize: 13, color: Colors.grey),
                             ),
                             const SizedBox(height: 24),
@@ -210,15 +207,14 @@ class _LoginScreenState extends State<LoginScreen> {
                             ),
                             const SizedBox(height: 24),
 
-                            // حقل اسم المستخدم
-                            const Text('اسم المستخدم (Username)',
+                            // حقل الاسم (يدعم العربي والإنجليزي)
+                            const Text('الاسم الكامل للمستخدم',
                                 style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF334155))),
                             const SizedBox(height: 6),
                             TextField(
                               controller: _usernameController,
-                              textDirection: TextDirection.ltr,
                               decoration: InputDecoration(
-                                hintText: _selectedRole == 'OWNER' ? 'owner' : 'pharmacist',
+                                hintText: _selectedRole == 'OWNER' ? 'مثال: د. محمد' : 'مثال: د. سارة',
                                 prefixIcon: const Icon(Icons.person_outline, size: 20),
                               ),
                             ),
@@ -280,19 +276,27 @@ class _LoginScreenState extends State<LoginScreen> {
                               ),
                             ),
                             const SizedBox(height: 12),
+
+                            // زر فتح واجهة تطبيق الموبايل للمالك
                             SizedBox(
                               height: 46,
                               child: OutlinedButton.icon(
                                 onPressed: () {
-                                  Navigator.pushReplacement(
+                                  Navigator.push(
                                     context,
                                     MaterialPageRoute(builder: (_) => const MobileOwnerApp()),
                                   );
                                 },
-                                icon: const Icon(Icons.smartphone, size: 18),
-                                label: const Text('فتح تطبيق المالك (واجهة الهاتف)'),
                                 style: OutlinedButton.styleFrom(
+                                  foregroundColor: AppTheme.primaryColor,
+                                  side: BorderSide(color: AppTheme.primaryColor.withOpacity(0.4)),
+                                  backgroundColor: AppTheme.primaryColor.withOpacity(0.05),
                                   shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                                ),
+                                icon: const Icon(Icons.smartphone_rounded, size: 20),
+                                label: const Text(
+                                  'تطبيق مالك الصيدلية (الموبايل)',
+                                  style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.bold),
                                 ),
                               ),
                             ),
@@ -306,7 +310,7 @@ class _LoginScreenState extends State<LoginScreen> {
                       Expanded(
                         flex: 4,
                         child: Container(
-                          height: 560,
+                          height: 590,
                           padding: const EdgeInsets.all(36),
                           decoration: const BoxDecoration(
                             gradient: LinearGradient(
@@ -319,22 +323,19 @@ class _LoginScreenState extends State<LoginScreen> {
                             ),
                           ),
                           child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
+                            crossAxisAlignment: CrossAxisAlignment.center,
                             mainAxisAlignment: MainAxisAlignment.spaceBetween,
                             children: [
-                              Container(
-                                padding: const EdgeInsets.all(14),
-                                decoration: BoxDecoration(
-                                  color: Colors.white.withOpacity(0.15),
-                                  borderRadius: BorderRadius.circular(16),
-                                ),
-                                child: const Icon(Icons.local_pharmacy_rounded, color: Colors.white, size: 40),
+                              const SizedBox(height: 8),
+                              const Center(
+                                child: PharmacyLogoBadge(size: 120),
                               ),
                               const Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
+                                crossAxisAlignment: CrossAxisAlignment.center,
                                 children: [
                                   Text(
                                     'صيدلية الشفاء الأهلية',
+                                    textAlign: TextAlign.center,
                                     style: TextStyle(
                                       color: Colors.white,
                                       fontSize: 26,
@@ -344,6 +345,7 @@ class _LoginScreenState extends State<LoginScreen> {
                                   SizedBox(height: 12),
                                   Text(
                                     'نظام متكامل لإدارة نقاط البيع، تتبع الصلاحية الذكي (FEFO)، والرقابة المالية اللحظية.',
+                                    textAlign: TextAlign.center,
                                     style: TextStyle(
                                       color: Colors.white70,
                                       fontSize: 14,
@@ -353,6 +355,7 @@ class _LoginScreenState extends State<LoginScreen> {
                                 ],
                               ),
                               Container(
+                                width: double.infinity,
                                 padding: const EdgeInsets.all(16),
                                 decoration: BoxDecoration(
                                   color: Colors.black.withOpacity(0.2),
@@ -361,13 +364,13 @@ class _LoginScreenState extends State<LoginScreen> {
                                 child: const Column(
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
-                                    Text('بيانات التجربة السريعة:',
+                                    Text('كلمات المرور المعتمدة للدخول (بأي اسم):',
                                         style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 12)),
                                     SizedBox(height: 6),
-                                    Text('• المدير: owner  |  123456',
-                                        style: TextStyle(color: Colors.white70, fontSize: 12)),
-                                    Text('• الصيدلي: pharmacist  |  123456',
-                                        style: TextStyle(color: Colors.white70, fontSize: 12)),
+                                    Text('• المدير / المالك:  120120',
+                                        style: TextStyle(color: Colors.white70, fontSize: 12.5)),
+                                    Text('• الصيدلي / الكاشير:  123123',
+                                        style: TextStyle(color: Colors.white70, fontSize: 12.5)),
                                   ],
                                 ),
                               ),

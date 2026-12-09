@@ -25,7 +25,7 @@ class AppShell extends StatefulWidget {
 
 class _AppShellState extends State<AppShell> {
   int _tabIndex = 0;
-  Map<String, dynamic>? _activeShift;
+  Map? _activeShift;
 
   bool get isOwner => widget.userRole == 'OWNER';
 
@@ -35,7 +35,7 @@ class _AppShellState extends State<AppShell> {
     _refreshActiveShift();
   }
 
-  Future<void> _refreshActiveShift() async {
+  Future _refreshActiveShift() async {
     final shift = await PharmacyRepository.instance.getActiveShiftDetails();
     if (mounted) {
       setState(() => _activeShift = shift);
@@ -46,16 +46,16 @@ class _AppShellState extends State<AppShell> {
   Widget build(BuildContext context) {
     final List<String> tabTitles = [
       'نقطة البيع والكاشير',
-      'الورديات والمرتجعات والعملاء',
+      'الورديات والمرتجعات',
       'المخزون والمشتريات',
       if (isOwner) 'إدارة المالك والتدقيق',
     ];
 
     final List<IconData> tabIcons = [
-      Icons.shopping_cart_outlined,
-      Icons.access_time,
-      Icons.inventory_2_outlined,
-      if (isOwner) Icons.admin_panel_settings_outlined,
+      Icons.point_of_sale_rounded,
+      Icons.account_balance_wallet_rounded,
+      Icons.inventory_2_rounded,
+      if (isOwner) Icons.admin_panel_settings_rounded,
     ];
 
     final int shiftNo = (_activeShift?['shift_id'] as num?)?.toInt() ?? 1;
@@ -65,61 +65,87 @@ class _AppShellState extends State<AppShell> {
     return Directionality(
       textDirection: TextDirection.rtl,
       child: Scaffold(
-        backgroundColor: const Color(0xFFF3F6F8),
+        backgroundColor: AppTheme.backgroundColor,
         body: Column(
           children: [
-            // الشريط العلوي (Header)
+            // الشريط العلوي العصري مع اللوجو
             Container(
-              margin: const EdgeInsets.fromLTRB(24, 16, 24, 8),
+              margin: const EdgeInsets.fromLTRB(24, 16, 24, 10),
               padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
-              decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(14),
-                border: Border.all(color: Colors.grey.shade200),
-              ),
+              decoration: AppTheme.cardDecoration,
               child: Row(
                 children: [
+                  const PharmacyLogoBadge(size: 48),
+                  const SizedBox(width: 14),
                   Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Row(
                           children: [
-                            const Text('صيدلية الشفاء الأهلية',
-                                style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
-                            const Text('  /  ', style: TextStyle(color: Colors.grey)),
-                            Text(widget.fullName, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
-                            const SizedBox(width: 6),
-                            Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                              decoration: BoxDecoration(
-                                color: isOwner ? const Color(0xFFE6F4F0) : const Color(0xFFEFF6FF),
-                                borderRadius: BorderRadius.circular(6),
+                            const Text(
+                              'صيدلية الشفاء الأهلية',
+                              style: TextStyle(
+                                fontWeight: FontWeight.bold,
+                                fontSize: 17,
+                                color: AppTheme.textPrimary,
                               ),
-                              child: Text(
-                                isOwner ? 'المالك (صلاحيات كاملة)' : 'صيدلي / كاشير',
-                                style: TextStyle(
-                                  color: isOwner ? AppTheme.primaryColor : const Color(0xFF1D4ED8),
-                                  fontWeight: FontWeight.bold,
-                                  fontSize: 12,
-                                ),
+                            ),
+                            const SizedBox(width: 10),
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+                              decoration: BoxDecoration(
+                                color: isOwner ? AppTheme.primaryLight : const Color(0xFFE0F2FE),
+                                borderRadius: BorderRadius.circular(20),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(
+                                    isOwner ? Icons.verified_user_rounded : Icons.medical_services_rounded,
+                                    size: 13,
+                                    color: isOwner ? AppTheme.primaryColor : AppTheme.secondaryColor,
+                                  ),
+                                  const SizedBox(width: 5),
+                                  Text(
+                                    '${widget.fullName} • ${isOwner ? 'المدير العام' : 'صيدلي'}',
+                                    style: TextStyle(
+                                      color: isOwner ? AppTheme.primaryColor : AppTheme.secondaryColor,
+                                      fontWeight: FontWeight.bold,
+                                      fontSize: 12,
+                                    ),
+                                  ),
+                                ],
                               ),
                             ),
                           ],
                         ),
                         const SizedBox(height: 6),
-                        Text(
-                          isOwner
-                              ? 'الوردية: #$shiftNo مفتوحة • المسؤول: $cashierName (عهدة ${floatEgp.toStringAsFixed(2)} ج.م)  •  مزامنة تلقائية نشطة'
-                              : 'الوردية: #$shiftNo مفتوحة • الكاشير الحالي: $cashierName (عهدة ${floatEgp.toStringAsFixed(2)} ج.م)',
-                          style: const TextStyle(fontSize: 12, color: Colors.black87),
+                        Row(
+                          children: [
+                            Container(
+                              width: 8,
+                              height: 8,
+                              decoration: const BoxDecoration(
+                                color: Color(0xFF10B981),
+                                shape: BoxShape.circle,
+                              ),
+                            ),
+                            const SizedBox(width: 6),
+                            Text(
+                              _activeShift == null
+                                  ? 'لا توجد وردية مفتوحة حالياً'
+                                  : 'الوردية النشطة #$shiftNo  •  المسؤول: $cashierName  •  العهدة: ${floatEgp.toStringAsFixed(2)} ج.م',
+                              style: const TextStyle(fontSize: 12.5, color: AppTheme.textSecondary),
+                            ),
+                          ],
                         ),
                       ],
                     ),
                   ),
                   Row(
                     children: [
-                      _badge(Icons.wifi, 'متصل بالإنترنت', Colors.grey.shade100, Colors.black87),
+                      _statusChip(Icons.cloud_done_rounded, 'متصل بالسحابة', const Color(0xFFECFDF5), const Color(0xFF059669)),
                       if (isOwner) ...[
                         const SizedBox(width: 8),
                         InkWell(
@@ -133,7 +159,23 @@ class _AppShellState extends State<AppShell> {
                               ),
                             );
                           },
-                          child: _badge(Icons.cloud_sync, 'مزامنة الآن', AppTheme.primaryColor, Colors.white),
+                          borderRadius: BorderRadius.circular(12),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+                            decoration: BoxDecoration(
+                              gradient: const LinearGradient(
+                                colors: [AppTheme.primaryColor, AppTheme.primaryDark],
+                              ),
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                            child: const Row(
+                              children: [
+                                Icon(Icons.sync_rounded, size: 16, color: Colors.white),
+                                SizedBox(width: 6),
+                                Text('مزامنة الآن', style: TextStyle(color: Colors.white, fontSize: 12.5, fontWeight: FontWeight.bold)),
+                              ],
+                            ),
+                          ),
                         ),
                       ],
                       const SizedBox(width: 8),
@@ -144,8 +186,14 @@ class _AppShellState extends State<AppShell> {
                             MaterialPageRoute(builder: (_) => const LoginScreen()),
                           );
                         },
-                        icon: const Icon(Icons.logout, size: 16),
-                        label: const Text('تسجيل الخروج'),
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: AppTheme.errorColor,
+                          side: const BorderSide(color: Color(0xFFFECACA)),
+                          backgroundColor: const Color(0xFFFEF2F2),
+                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                        ),
+                        icon: const Icon(Icons.logout_rounded, size: 16),
+                        label: const Text('خروج', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.bold)),
                       ),
                     ],
                   ),
@@ -153,51 +201,71 @@ class _AppShellState extends State<AppShell> {
               ),
             ),
 
-            // شريط التبويبات
+            // شريط التبويبات العصري (Pill Navigation Bar)
             Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 4),
-              child: Row(
-                children: List.generate(tabTitles.length, (i) {
-                  final active = _tabIndex == i;
-                  return Padding(
-                    padding: const EdgeInsets.only(left: 8),
-                    child: InkWell(
-                      onTap: () {
-                        setState(() => _tabIndex = i);
-                        _refreshActiveShift();
-                      },
-                      borderRadius: BorderRadius.circular(10),
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-                        decoration: BoxDecoration(
-                          color: active ? Colors.white : Colors.transparent,
-                          borderRadius: BorderRadius.circular(10),
-                          border: Border.all(color: active ? Colors.grey.shade300 : Colors.transparent),
-                        ),
-                        child: Row(
-                          children: [
-                            Icon(tabIcons[i], size: 18, color: active ? Colors.black87 : Colors.grey.shade600),
-                            const SizedBox(width: 8),
-                            Text(
-                              tabTitles[i],
-                              style: TextStyle(
-                                fontWeight: active ? FontWeight.bold : FontWeight.normal,
-                                color: active ? Colors.black87 : Colors.grey.shade700,
+              padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 2),
+              child: Container(
+                padding: const EdgeInsets.all(6),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFE2E8F0).withOpacity(0.75),
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                child: Row(
+                  children: List.generate(tabTitles.length, (i) {
+                    final active = _tabIndex == i;
+                    return Expanded(
+                      child: GestureDetector(
+                        onTap: () {
+                          setState(() => _tabIndex = i);
+                          _refreshActiveShift();
+                        },
+                        child: AnimatedContainer(
+                          duration: const Duration(milliseconds: 180),
+                          padding: const EdgeInsets.symmetric(vertical: 11, horizontal: 12),
+                          decoration: BoxDecoration(
+                            color: active ? Colors.white : Colors.transparent,
+                            borderRadius: BorderRadius.circular(10),
+                            boxShadow: active
+                                ? [
+                              BoxShadow(
+                                color: Colors.black.withOpacity(0.06),
+                                blurRadius: 8,
+                                offset: const Offset(0, 2),
                               ),
-                            ),
-                          ],
+                            ]
+                                : null,
+                          ),
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Icon(
+                                tabIcons[i],
+                                size: 18,
+                                color: active ? AppTheme.primaryColor : AppTheme.textSecondary,
+                              ),
+                              const SizedBox(width: 8),
+                              Text(
+                                tabTitles[i],
+                                style: TextStyle(
+                                  fontSize: 13.5,
+                                  fontWeight: active ? FontWeight.bold : FontWeight.w600,
+                                  color: active ? AppTheme.textPrimary : AppTheme.textSecondary,
+                                ),
+                              ),
+                            ],
+                          ),
                         ),
                       ),
-                    ),
-                  );
-                }),
+                    );
+                  }),
+                ),
               ),
             ),
 
             // محتوى التبويب النشط
             Expanded(
               child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
+                padding: const EdgeInsets.fromLTRB(24, 12, 24, 16),
                 child: _buildBody(),
               ),
             ),
@@ -207,7 +275,7 @@ class _AppShellState extends State<AppShell> {
     );
   }
 
-  Widget _badge(IconData icon, String text, Color bg, Color fg) {
+  Widget _statusChip(IconData icon, String text, Color bg, Color fg) {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
       decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(10)),
@@ -215,7 +283,7 @@ class _AppShellState extends State<AppShell> {
         children: [
           Icon(icon, size: 16, color: fg),
           const SizedBox(width: 6),
-          Text(text, style: TextStyle(color: fg, fontSize: 12, fontWeight: FontWeight.w600)),
+          Text(text, style: TextStyle(color: fg, fontSize: 12, fontWeight: FontWeight.bold)),
         ],
       ),
     );

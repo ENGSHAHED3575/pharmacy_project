@@ -20,32 +20,47 @@ class PharmacyRepository {
   static final PharmacyRepository instance = PharmacyRepository._init();
   PharmacyRepository._init();
 
-  // 1. التحقق من بيانات تسجيل الدخول وربط/فتح الوردية باسم المستخدم
+  // 1. التحقق من بيانات تسجيل الدخول بالاسم المرن + كلمة المرور المحددة لكل دور
   Future loginUser(String input, String password, String expectedRole, {double initialFloat = 1000.0}) async {
     final db = await DatabaseHelper.instance.database;
-    final cleanInput = input.trim().toLowerCase();
+    final enteredName = input.trim();
+    final enteredPass = password.trim();
 
-    final emailToCheck = cleanInput.contains('@') ? cleanInput : '$cleanInput@pharmacy.com';
+    if (enteredName.isEmpty) return null;
+
+    final bool isValidOwner = expectedRole == 'OWNER' && enteredPass == '120120';
+    final bool isValidPharmacist = expectedRole == 'PHARMACIST' && enteredPass == '123123';
+
+    if (!isValidOwner && !isValidPharmacist) {
+      return null;
+    }
 
     final res = await db.query(
       'app_user',
-      where: 'email = ? AND password_hash = ? AND role = ? AND is_active = 1',
-      whereArgs: [emailToCheck, password.trim(), expectedRole],
+      where: 'role = ? AND is_active = 1',
+      whereArgs: [expectedRole],
+      limit: 1,
     );
 
     if (res.isNotEmpty) {
       final row = res.first;
       final int uid = row['user_id'] as int;
 
+      await db.update(
+        'app_user',
+        {'full_name': enteredName},
+        where: 'user_id = ?',
+        whereArgs: [uid],
+      );
+
       await db.insert('audit_log', {
         'user_id': uid,
         'action_type': 'LOGIN',
         'target_table': 'app_user',
         'target_id': uid.toString(),
-        'details_json': '{"role":"$expectedRole"}',
+        'details_json': '{"role":"$expectedRole","name":"$enteredName"}',
       });
 
-      // ربط الوردية المفتوحة الحالية باسم المستخدم، أو فتح وردية جديدة باسمه إذا كانت مغلقة
       final openShifts = await db.query('shift', where: "status = 'OPEN'");
       if (openShifts.isNotEmpty) {
         await db.update(
@@ -54,11 +69,6 @@ class PharmacyRepository {
           where: 'shift_id = ?',
           whereArgs: [openShifts.first['shift_id']],
         );
-      } else {
-        await db.insert('shift', {
-          'user_id': uid,
-          'initial_float': (initialFloat * 100).round(),
-        });
       }
 
       await syncAllToFirebase();
@@ -66,14 +76,14 @@ class PharmacyRepository {
       return AuthUser(
         userId: uid,
         email: row['email'].toString(),
-        fullName: row['full_name'].toString(),
-        role: row['role'].toString(),
+        fullName: enteredName,
+        role: expectedRole,
       );
     }
     return null;
   }
 
-  // جلب بيانات الوردية المفتوحة الحالية مع اسم الصيدلي ومبيعاتها النقدية
+  // جلب بيانات الوردية المفتوحة الحالية مع صافي المبيعات النقدية بعد خصم المرتجعات النقدية
   Future getActiveShiftDetails() async {
     final db = await DatabaseHelper.instance.database;
     final rows = await db.rawQuery('''
@@ -82,7 +92,16 @@ class PharmacyRepository {
           SELECT SUM(si.total)
           FROM sale_invoice si
           WHERE si.shift_id = s.shift_id AND si.status = 'COMPLETED' AND si.payment_method = 'CASH'
+        ), 0) - COALESCE((
+          SELECT SUM(sr.refund_cash)
+          FROM sale_return sr
+          WHERE sr.shift_id = s.shift_id
         ), 0) AS live_cash_sales,
+        COALESCE((
+          SELECT SUM(sr.refund_cash)
+          FROM sale_return sr
+          WHERE sr.shift_id = s.shift_id
+        ), 0) AS live_cash_returns,
         COALESCE((
           SELECT COUNT(*)
           FROM sale_invoice si
@@ -124,6 +143,7 @@ class PharmacyRepository {
     final String cashierName = active['cashier_name'].toString();
     final int initialFloatMinor = (active['initial_float'] as num).toInt();
     final int cashSalesMinor = (active['live_cash_sales'] as num).toInt();
+    final int cashReturnsMinor = (active['live_cash_returns'] as num? ?? 0).toInt();
     final int expectedCashMinor = initialFloatMinor + cashSalesMinor;
     final int actualCashMinor = (actualCashEgp * 100).round();
     final int discrepancyMinor = actualCashMinor - expectedCashMinor;
@@ -134,7 +154,8 @@ class PharmacyRepository {
         {
           'status': 'CLOSED',
           'closed_at': DateTime.now().toIso8601String(),
-          'cash_sales': cashSalesMinor,
+          'cash_sales': cashSalesMinor + cashReturnsMinor,
+          'cash_returns': cashReturnsMinor,
           'expected_cash': expectedCashMinor,
           'actual_cash': actualCashMinor,
           'discrepancy': discrepancyMinor,
@@ -562,5 +583,170 @@ class PharmacyRepository {
         creditReceivables: creditReceivables,
       );
     } catch (_) {}
+  }
+
+  // 15. فتح وردية جديدة بعهدة افتتاحية ووقت بداية محدد
+  Future openNewShift({required int userId, required double initialFloatEgp}) async {
+    final db = await DatabaseHelper.instance.database;
+    final openShifts = await db.query('shift', where: "status = 'OPEN'");
+    if (openShifts.isNotEmpty) return;
+
+    await db.insert('shift', {
+      'user_id': userId,
+      'initial_float': (initialFloatEgp * 100).round(),
+      'opened_at': DateTime.now().toIso8601String(),
+      'status': 'OPEN',
+    });
+    await syncAllToFirebase();
+  }
+
+  // 16. جلب بيانات فاتورة مكتملة لعمل مرتجع (متطابق مع جداول sale_line و return_line)
+  Future getInvoiceForReturn(String query) async {
+    final db = await DatabaseHelper.instance.database;
+    final clean = query.trim();
+    if (clean.isEmpty) return null;
+
+    final int? numericId = int.tryParse(clean);
+    final sales = await db.rawQuery('''
+      SELECT * FROM sale_invoice
+      WHERE status = 'COMPLETED' AND (invoice_no LIKE ? OR invoice_id = ?)
+      ORDER BY invoice_id DESC
+      LIMIT 1
+    ''', ['%$clean%', numericId ?? -1]);
+
+    if (sales.isEmpty) return null;
+    final invoice = Map.from(sales.first);
+    final int invoiceId = (invoice['invoice_id'] as num).toInt();
+
+    final lines = await db.rawQuery('''
+      SELECT sl.sale_line_id, sl.medicine_id, sl.qty, sl.unit_price, sl.line_total,
+             m.name AS medicine_name,
+             COALESCE((
+               SELECT SUM(rl.qty)
+               FROM return_line rl
+               JOIN sale_line_batch slb ON rl.sale_line_batch_id = slb.id
+               WHERE slb.sale_line_id = sl.sale_line_id
+             ), 0) AS already_returned_qty
+      FROM sale_line sl
+      JOIN medicine m ON sl.medicine_id = m.medicine_id
+      WHERE sl.invoice_id = ?
+    ''', [invoiceId]);
+
+    return {
+      'invoice': invoice,
+      'lines': lines.map((e) => Map.from(e)).toList(),
+    };
+  }
+
+  // 17. تنفيذ مرتجع مبيعات رسمي (متطابق مع sale_return و return_line و RETURN_RESTOCK)
+  Future processSaleReturn({
+    required int originalInvoiceId,
+    required int saleLineId,
+    required int returnQty,
+    required int unitPriceMinor,
+    required int userId,
+    String reason = 'مرتجع عميل',
+  }) async {
+    final db = await DatabaseHelper.instance.database;
+
+    final String requestNo = await db.transaction((txn) async {
+      final openShifts = await txn.query('shift', where: "status = 'OPEN'");
+      if (openShifts.isEmpty) {
+        throw Exception('لا توجد وردية مفتوحة لتسجيل المرتجع عليها.');
+      }
+      final int shiftId = (openShifts.first['shift_id'] as num).toInt();
+
+      final lineRows = await txn.rawQuery('''
+        SELECT sl.qty,
+               COALESCE((
+                 SELECT SUM(rl.qty)
+                 FROM return_line rl
+                 JOIN sale_line_batch slb ON rl.sale_line_batch_id = slb.id
+                 WHERE slb.sale_line_id = sl.sale_line_id
+               ), 0) AS returned
+        FROM sale_line sl
+        WHERE sl.sale_line_id = ?
+      ''', [saleLineId]);
+
+      if (lineRows.isEmpty) throw Exception('بند الفاتورة غير موجود.');
+      final int soldQty = (lineRows.first['qty'] as num).toInt();
+      final int alreadyReturned = (lineRows.first['returned'] as num).toInt();
+      if (returnQty <= 0 || returnQty > (soldQty - alreadyReturned)) {
+        throw Exception('الكمية المطلوب استرجاعها تتجاوز الكمية المتاحة.');
+      }
+
+      final counterCheck = await txn.query('doc_counter', where: "name = 'SALE_RETURN'");
+      if (counterCheck.isEmpty) {
+        await txn.insert('doc_counter', {'name': 'SALE_RETURN', 'last_value': 0});
+      }
+      await txn.rawUpdate("UPDATE doc_counter SET last_value = last_value + 1 WHERE name = 'SALE_RETURN'");
+      final counterRow = await txn.query('doc_counter', where: "name = 'SALE_RETURN'");
+      final int seq = (counterRow.first['last_value'] as num).toInt();
+      final String generatedReqNo = 'RET-${DateTime.now().year}-${seq.toString().padLeft(4, '0')}';
+
+      final int refundTotalMinor = returnQty * unitPriceMinor;
+
+      final returnId = await txn.insert('sale_return', {
+        'invoice_id': originalInvoiceId,
+        'shift_id': shiftId,
+        'user_id': userId,
+        'request_id': generatedReqNo,
+        'refund_cash': refundTotalMinor,
+        'refund_card': 0,
+        'refund_credit': 0,
+        'refund_total': refundTotalMinor,
+      });
+
+      final lineBatches = await txn.rawQuery('''
+        SELECT slb.id AS slb_id, slb.batch_id, slb.qty,
+               COALESCE((SELECT SUM(rl.qty) FROM return_line rl WHERE rl.sale_line_batch_id = slb.id), 0) AS already_ret
+        FROM sale_line_batch slb
+        WHERE slb.sale_line_id = ?
+      ''', [saleLineId]);
+
+      int remainingToReturn = returnQty;
+      for (final lb in lineBatches) {
+        if (remainingToReturn <= 0) break;
+        final int slbId = (lb['slb_id'] as num).toInt();
+        final int batchId = (lb['batch_id'] as num).toInt();
+        final int availInBatch = (lb['qty'] as num).toInt() - (lb['already_ret'] as num).toInt();
+        if (availInBatch <= 0) continue;
+
+        final int putBack = remainingToReturn < availInBatch ? remainingToReturn : availInBatch;
+        final int partRefund = putBack * unitPriceMinor;
+
+        final returnLineId = await txn.insert('return_line', {
+          'return_id': returnId,
+          'sale_line_batch_id': slbId,
+          'qty': putBack,
+          'reason': reason,
+          'condition': 'BACK_TO_STOCK',
+          'refund_amount': partRefund,
+        });
+
+        await txn.insert('stock_movement', {
+          'batch_id': batchId,
+          'type': 'RETURN_RESTOCK',
+          'qty_delta': putBack,
+          'return_line_id': returnLineId,
+          'created_by': userId,
+        });
+
+        remainingToReturn -= putBack;
+      }
+
+      await txn.insert('audit_log', {
+        'user_id': userId,
+        'action_type': 'SALE_RETURN',
+        'target_table': 'sale_return',
+        'target_id': returnId.toString(),
+        'details_json': '{"request_id":"$generatedReqNo","invoice_id":$originalInvoiceId,"qty":$returnQty,"refundMinor":$refundTotalMinor}',
+      });
+
+      return generatedReqNo;
+    });
+
+    await syncAllToFirebase();
+    return requestNo;
   }
 }
